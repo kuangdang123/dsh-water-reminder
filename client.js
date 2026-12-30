@@ -76,12 +76,15 @@ window.__ModuleLoader__.load({
         exportLog: '导出 JSON',
         toastExported: '已导出到下载目录',
         drinkTitle: '饮品记录',
-        drinkHint: '按固定毫升计入今日饮水',
+        drinkHint: '点一次填毫升，计入今日饮水',
         drinkKinds: { milktea: '奶茶', coffee: '咖啡', tea: '茶', other: '其他' },
         drinkToday: (text) => `今日 ${text}`,
         drinkNone: '今天还没记饮品',
         drinkLogged: (label, ml) => `已记 1 杯${label}（+${ml} ml）`,
         drinkUndo: '撤销上一杯',
+        drinkConfirm: '记下',
+        drinkCancel: '取消',
+        drinkAmount: '毫升数',
         drinkUndone: (label) => `已撤销 1 杯${label}`,
         intakeBreakdown: (water, drinks) => `水 ${water} ml · 饮品 ${drinks} ml`,
         logShowAll: '展开全部',
@@ -142,12 +145,15 @@ window.__ModuleLoader__.load({
         exportLog: 'Export JSON',
         toastExported: 'Saved to your downloads',
         drinkTitle: 'Other drinks',
-        drinkHint: 'Counted toward today by a fixed volume',
+        drinkHint: 'Pick a drink, enter ml, it counts today',
         drinkKinds: { milktea: 'Milk tea', coffee: 'Coffee', tea: 'Tea', other: 'Other' },
         drinkToday: (text) => `Today ${text}`,
         drinkNone: 'No other drinks today',
         drinkLogged: (label, ml) => `Logged 1 ${label} (+${ml} ml)`,
         drinkUndo: 'Undo last',
+        drinkConfirm: 'Log it',
+        drinkCancel: 'Cancel',
+        drinkAmount: 'millilitres',
         drinkUndone: (label) => `Removed 1 ${label}`,
         intakeBreakdown: (water, drinks) => `Water ${water} ml · drinks ${drinks} ml`,
         logShowAll: 'Show all',
@@ -966,14 +972,22 @@ window.__ModuleLoader__.load({
       return todayDrinks(state).reduce((sum, event) => sum + (Number(event.ml) || 0), 0)
     }
 
-    /** Log one special drink: it counts toward today's intake, in this browser only. */
-    function addDrink(kind) {
+    /**
+     * Log one special drink with the millilitres the user entered.
+     * The amount is remembered per kind, so the next entry starts from it.
+     */
+    function addDrink(kind, amount) {
       const now = Date.now()
       const day = dayKeyOf(new Date(now))
       const state = data.get()
-      const ml = clampNumber(state.drinkMl[kind], 0, 2000, DRINK_ML_DEFAULTS[kind])
+      const fallback = clampNumber(state.drinkMl[kind], 0, 2000, DRINK_ML_DEFAULTS[kind])
+      const ml = clampNumber(amount, 0, 2000, fallback)
       const events = [...state.events, { day, at: now, kind, ml }].slice(-EVENT_LIMIT)
-      data.set({ events, drunkMl: state.drunkMl + ml })
+      data.set({
+        events,
+        drunkMl: state.drunkMl + ml,
+        drinkMl: { ...state.drinkMl, [kind]: ml },
+      })
       notify(tr.drinkLogged(tr.drinkKinds[kind], ml))
     }
 
@@ -993,11 +1007,28 @@ window.__ModuleLoader__.load({
     function DrinkBlock(props) {
       const state = props.state
       const t = props.t
+      const [pending, setPending] = useState(null)
+      const [amount, setAmount] = useState('')
+      const amountRef = useRef(null)
+      useEffect(() => {
+        if (pending && amountRef.current) amountRef.current.focus()
+      }, [pending])
       const counts = drinkCountsOf(state, dayKeyOf(new Date()))
       const summary = DRINK_KINDS
         .filter((kind) => counts[kind])
         .map((kind) => `${t.drinkKinds[kind]} ${counts[kind]}`)
         .join(' · ')
+      const openDrink = (kind) => {
+        setPending(kind)
+        setAmount(String(clampNumber(state.drinkMl[kind], 0, 2000, DRINK_ML_DEFAULTS[kind])))
+      }
+      const commitDrink = () => {
+        if (!pending) return
+        const parsed = Number(amount)
+        addDrink(pending, Number.isFinite(parsed) ? parsed : DRINK_ML_DEFAULTS[pending])
+        setPending(null)
+        setAmount('')
+      }
       return h(
         'div',
         { style: { marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } },
@@ -1016,15 +1047,54 @@ window.__ModuleLoader__.load({
               {
                 key: kind,
                 type: 'button',
-                style: tinyButtonStyle(),
-                onClick: () => addDrink(kind),
-                'aria-label': `${t.drinkKinds[kind]} +${state.drinkMl[kind]} ml`,
-                title: `${t.drinkKinds[kind]} +${state.drinkMl[kind]} ml`,
+                style: pending === kind ? { ...tinyButtonStyle(), borderColor: 'var(--dsw-alias-brand-primary)' } : tinyButtonStyle(),
+                onClick: () => (pending === kind ? setPending(null) : openDrink(kind)),
+                'aria-expanded': pending === kind ? 'true' : 'false',
+                title: `${t.drinkKinds[kind]} · ${t.drinkAmount}`,
               },
-              `${t.drinkKinds[kind]} ${state.drinkMl[kind]}`,
+              t.drinkKinds[kind],
             ),
           ),
         ),
+        pending
+          ? h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
+            h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, t.drinkKinds[pending]),
+            h('input', {
+              ref: amountRef,
+              type: 'number',
+              inputMode: 'numeric',
+              min: 0,
+              max: 2000,
+              step: 50,
+              value: amount,
+              onChange: (event) => setAmount(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') commitDrink()
+                else if (event.key === 'Escape') setPending(null)
+              },
+              'aria-label': `${t.drinkKinds[pending]} · ${t.drinkAmount}`,
+              style: {
+                width: 64,
+                textAlign: 'right',
+                padding: '3px 6px',
+                borderRadius: 6,
+                border: '1px solid var(--dsw-alias-brand-primary)',
+                background: 'var(--dsw-alias-bg-layer-2)',
+                color: 'var(--dsw-alias-label-primary)',
+                fontSize: 12,
+                fontVariantNumeric: 'tabular-nums',
+                fontFamily: 'inherit',
+                WebkitAppearance: 'none',
+                MozAppearance: 'textfield',
+              },
+            }),
+            h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, t.units.ml),
+            h('button', { type: 'button', style: { ...buttonStyle(true), padding: '3px 10px', minHeight: 26, fontSize: 12 }, onClick: commitDrink }, t.drinkConfirm),
+            h('button', { type: 'button', style: tinyButtonStyle(), onClick: () => setPending(null) }, t.drinkCancel),
+          )
+          : null,
         h(
           'div',
           { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 6 } },
