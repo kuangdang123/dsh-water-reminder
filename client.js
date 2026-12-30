@@ -33,6 +33,7 @@ window.__ModuleLoader__.load({
       reminders: 0,
       history: [],
       events: [],
+      drinkMl: { milktea: 500, coffee: 300, tea: 300, other: 250 },
     }
 
     /** Focus-mode shortcuts offered on the card, in minutes. */
@@ -46,6 +47,9 @@ window.__ModuleLoader__.load({
 
     /** Drinks logged beside plain water; order is the button order. */
     const DRINK_KINDS = ['milktea', 'coffee', 'tea', 'other']
+
+    /** Default millilitres one cup of each drink contributes to the daily total. */
+    const DRINK_ML_DEFAULTS = { milktea: 500, coffee: 300, tea: 300, other: 250 }
 
     const TEXT = {
       zh: {
@@ -72,11 +76,14 @@ window.__ModuleLoader__.load({
         exportLog: '导出 JSON',
         toastExported: '已导出到下载目录',
         drinkTitle: '饮品记录',
-        drinkHint: '奶茶、咖啡、茶单独记，不计入纯水目标',
+        drinkHint: '按固定毫升计入今日饮水',
         drinkKinds: { milktea: '奶茶', coffee: '咖啡', tea: '茶', other: '其他' },
         drinkToday: (text) => `今日 ${text}`,
         drinkNone: '今天还没记饮品',
-        drinkLogged: (label) => `已记 1 次${label}`,
+        drinkLogged: (label, ml) => `已记 1 杯${label}（+${ml} ml）`,
+        drinkUndo: '撤销上一杯',
+        drinkUndone: (label) => `已撤销 1 杯${label}`,
+        intakeBreakdown: (water, drinks) => `水 ${water} ml · 饮品 ${drinks} ml`,
         logShowAll: '展开全部',
         logShowLess: '收起',
         toastExportFailed: '导出失败',
@@ -135,11 +142,14 @@ window.__ModuleLoader__.load({
         exportLog: 'Export JSON',
         toastExported: 'Saved to your downloads',
         drinkTitle: 'Other drinks',
-        drinkHint: 'Milk tea, coffee and tea are logged apart from the water goal',
+        drinkHint: 'Counted toward today by a fixed volume',
         drinkKinds: { milktea: 'Milk tea', coffee: 'Coffee', tea: 'Tea', other: 'Other' },
         drinkToday: (text) => `Today ${text}`,
         drinkNone: 'No other drinks today',
-        drinkLogged: (label) => `Logged 1 ${label}`,
+        drinkLogged: (label, ml) => `Logged 1 ${label} (+${ml} ml)`,
+        drinkUndo: 'Undo last',
+        drinkUndone: (label) => `Removed 1 ${label}`,
+        intakeBreakdown: (water, drinks) => `Water ${water} ml · drinks ${drinks} ml`,
         logShowAll: 'Show all',
         logShowLess: 'Show less',
         toastExportFailed: 'Export failed',
@@ -237,9 +247,14 @@ window.__ModuleLoader__.load({
         events: Array.isArray(merged.events)
           ? merged.events
             .filter((item) => item && typeof item.day === 'string' && DRINK_KINDS.includes(item.kind))
-            .map((item) => ({ day: item.day, at: Number(item.at) || 0, kind: item.kind }))
+            .map((item) => ({ day: item.day, at: Number(item.at) || 0, kind: item.kind, ml: Math.max(0, Math.round(Number(item.ml) || 0)) }))
             .slice(-EVENT_LIMIT)
           : [],
+        drinkMl: DRINK_KINDS.reduce((acc, kind) => {
+          const source = merged.drinkMl && typeof merged.drinkMl === 'object' ? merged.drinkMl[kind] : undefined
+          acc[kind] = clampNumber(source, 0, 2000, DRINK_ML_DEFAULTS[kind])
+          return acc
+        }, {}),
         enabled: merged.enabled !== false,
       }
       const now = Date.now()
@@ -796,11 +811,30 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function stepper(label, value, unit, onChange) {
+    /**
+     * One numeric rule: the value is a text field, so a number can be typed
+     * directly instead of clicking the steppers. Enter or blur commits it,
+     * Escape abandons the edit, and every path clamps to [min, max].
+     */
+    function Stepper(props) {
+      const { label, value, unit, step, min, max, onCommit } = props
+      const [draft, setDraft] = useState(null)
+      const [focused, setFocused] = useState(false)
+      const commit = () => {
+        if (draft === null) return
+        setDraft(null)
+        const parsed = Number(draft)
+        if (!Number.isFinite(parsed)) return
+        const next = clampNumber(parsed, min, max, value)
+        if (next !== value) onCommit(next)
+      }
+      const bump = (delta) => {
+        const next = clampNumber(value + delta, min, max, value)
+        if (next !== value) onCommit(next)
+      }
       return h(
         'div',
         {
-          key: label,
           style: {
             display: 'flex',
             alignItems: 'center',
@@ -814,9 +848,48 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-          h('span', { style: { fontSize: 13, fontVariantNumeric: 'tabular-nums', minWidth: 62, textAlign: 'right' } }, `${value} ${unit}`),
-          h('button', { type: 'button', style: { ...tinyButtonStyle(), minWidth: 28, minHeight: 28 }, onClick: () => onChange(-1), 'aria-label': `${label} -` }, '−'),
-          h('button', { type: 'button', style: { ...tinyButtonStyle(), minWidth: 28, minHeight: 28 }, onClick: () => onChange(1), 'aria-label': `${label} +` }, '+'),
+          h('input', {
+            type: 'number',
+            inputMode: 'numeric',
+            min,
+            max,
+            step,
+            value: draft === null ? String(value) : draft,
+            onChange: (event) => setDraft(event.target.value),
+            onFocus: () => setFocused(true),
+            onBlur: () => {
+              setFocused(false)
+              commit()
+            },
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') {
+                commit()
+                event.currentTarget.blur()
+              } else if (event.key === 'Escape') {
+                setDraft(null)
+              }
+            },
+            'aria-label': label,
+            style: {
+              width: 58,
+              textAlign: 'right',
+              padding: '3px 6px',
+              borderRadius: 6,
+              border: `1px solid ${focused ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
+              background: 'var(--dsw-alias-bg-layer-2)',
+              color: 'var(--dsw-alias-label-primary)',
+              outline: 'none',
+              boxShadow: focused ? '0 0 0 2px color-mix(in oklab, var(--dsw-alias-brand-primary) 28%, transparent)' : 'none',
+              fontSize: 13,
+              fontVariantNumeric: 'tabular-nums',
+              fontFamily: 'inherit',
+              WebkitAppearance: 'none',
+              MozAppearance: 'textfield',
+            },
+          }),
+          h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', minWidth: 24 } }, unit),
+          h('button', { type: 'button', style: { ...tinyButtonStyle(), minWidth: 28, minHeight: 28 }, onClick: () => bump(-step), 'aria-label': `${label} -` }, '−'),
+          h('button', { type: 'button', style: { ...tinyButtonStyle(), minWidth: 28, minHeight: 28 }, onClick: () => bump(step), 'aria-label': `${label} +` }, '+'),
         ),
       )
     }
@@ -825,6 +898,8 @@ window.__ModuleLoader__.load({
       const state = props.state
       const t = props.t
       const target = state.dailyTargetMl > 0 ? state.dailyTargetMl : 1
+      const drinksMl = drinksMlOf(state)
+      const waterMl = Math.max(0, state.drunkMl - drinksMl)
       const ratio = state.drunkMl / target
       const percent = Math.min(100, Math.round(ratio * 100))
       const over = ratio >= 1
@@ -874,17 +949,45 @@ window.__ModuleLoader__.load({
             },
           }),
         ),
+        drinksMl > 0
+          ? h('div', { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)', marginTop: 4 } }, t.intakeBreakdown(waterMl, drinksMl))
+          : null,
       )
     }
 
-    /** Log one special drink; it stays in this browser only. */
+    /** Drinks logged today, oldest first. */
+    function todayDrinks(state) {
+      const day = dayKeyOf(new Date())
+      return state.events.filter((event) => event.day === day)
+    }
+
+    /** Millilitres today's special drinks contributed to the total. */
+    function drinksMlOf(state) {
+      return todayDrinks(state).reduce((sum, event) => sum + (Number(event.ml) || 0), 0)
+    }
+
+    /** Log one special drink: it counts toward today's intake, in this browser only. */
     function addDrink(kind) {
       const now = Date.now()
       const day = dayKeyOf(new Date(now))
       const state = data.get()
-      const events = [...state.events, { day, at: now, kind }].slice(-EVENT_LIMIT)
-      data.set({ events })
-      notify(tr.drinkLogged(tr.drinkKinds[kind]))
+      const ml = clampNumber(state.drinkMl[kind], 0, 2000, DRINK_ML_DEFAULTS[kind])
+      const events = [...state.events, { day, at: now, kind, ml }].slice(-EVENT_LIMIT)
+      data.set({ events, drunkMl: state.drunkMl + ml })
+      notify(tr.drinkLogged(tr.drinkKinds[kind], ml))
+    }
+
+    /** Take back the most recent drink logged today. */
+    function undoDrink() {
+      const state = data.get()
+      const list = todayDrinks(state)
+      if (list.length === 0) return
+      const last = list[list.length - 1]
+      data.set({
+        events: state.events.filter((event) => event !== last),
+        drunkMl: Math.max(0, state.drunkMl - (Number(last.ml) || 0)),
+      })
+      notify(tr.drinkUndone(tr.drinkKinds[last.kind]))
     }
 
     function DrinkBlock(props) {
@@ -908,13 +1011,31 @@ window.__ModuleLoader__.load({
           'div',
           { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           DRINK_KINDS.map((kind) =>
-            h('button', { key: kind, type: 'button', style: tinyButtonStyle(), onClick: () => addDrink(kind) }, t.drinkKinds[kind]),
+            h(
+              'button',
+              {
+                key: kind,
+                type: 'button',
+                style: tinyButtonStyle(),
+                onClick: () => addDrink(kind),
+                'aria-label': `${t.drinkKinds[kind]} +${state.drinkMl[kind]} ml`,
+                title: `${t.drinkKinds[kind]} +${state.drinkMl[kind]} ml`,
+              },
+              `${t.drinkKinds[kind]} ${state.drinkMl[kind]}`,
+            ),
           ),
         ),
         h(
           'div',
-          { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)', marginTop: 6 } },
-          summary ? t.drinkToday(summary) : t.drinkNone,
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 6 } },
+          h(
+            'span',
+            { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)' } },
+            summary ? t.drinkToday(summary) : t.drinkNone,
+          ),
+          summary
+            ? h('button', { type: 'button', style: tinyButtonStyle(), onClick: undoDrink }, t.drinkUndo)
+            : null,
         ),
       )
     }
@@ -1032,10 +1153,7 @@ window.__ModuleLoader__.load({
         return () => window.clearTimeout(timer)
       }, [confirmReset])
       const phase = phaseOf(state, view.now)
-      const step = (key, delta, min, max) =>
-        data.set({ [key]: clampNumber(state[key] + delta, min, max, DEFAULTS[key]) })
-      const stepInterval = (delta) => {
-        const next = clampNumber(state.intervalMin + delta, 5, 240, DEFAULTS.intervalMin)
+      const setIntervalTo = (next) => {
         const now = Date.now()
         const candidate = state.lastDrinkAt + next * 60000
         data.set({ intervalMin: next, nextAt: candidate > now ? candidate : now + next * 60000 })
@@ -1070,11 +1188,11 @@ window.__ModuleLoader__.load({
           phase === 'due' ? t.dueNow : phase === 'dnd' ? t.paused(clockText(state.dndUntil)) : phase === 'off' ? t.off : t.nextAt(clockText(state.nextAt)),
         ),
         h(IntakeBar, { state, t }),
-        stepper(t.interval, state.intervalMin, t.units.min, stepInterval),
-        stepper(t.cup, state.cupMl, t.units.ml, (d) => step('cupMl', d * 50, 50, 1000)),
-        stepper(t.target, state.dailyTargetMl, t.units.ml, (d) => step('dailyTargetMl', d * 100, 500, 5000)),
-        stepper(t.dismiss, state.dismissSec, t.units.sec, (d) => step('dismissSec', d * 5, 0, 120)),
-        stepper(t.snooze, state.snoozeMin, t.units.min, (d) => step('snoozeMin', d * 5, 5, 120)),
+        h(Stepper, { label: t.interval, value: state.intervalMin, unit: t.units.min, step: 5, min: 5, max: 240, onCommit: setIntervalTo }),
+        h(Stepper, { label: t.cup, value: state.cupMl, unit: t.units.ml, step: 50, min: 50, max: 1000, onCommit: (next) => data.set({ cupMl: next }) }),
+        h(Stepper, { label: t.target, value: state.dailyTargetMl, unit: t.units.ml, step: 100, min: 500, max: 5000, onCommit: (next) => data.set({ dailyTargetMl: next }) }),
+        h(Stepper, { label: t.dismiss, value: state.dismissSec, unit: t.units.sec, step: 5, min: 0, max: 120, onCommit: (next) => data.set({ dismissSec: next }) }),
+        h(Stepper, { label: t.snooze, value: state.snoozeMin, unit: t.units.min, step: 5, min: 5, max: 120, onCommit: (next) => data.set({ snoozeMin: next }) }),
         h(
           'div',
           { style: { display: 'flex', gap: 8, marginTop: 12 } },
