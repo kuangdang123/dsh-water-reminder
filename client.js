@@ -32,6 +32,7 @@ window.__ModuleLoader__.load({
       dndUntil: 0,
       reminders: 0,
       history: [],
+      events: [],
     }
 
     /** Focus-mode shortcuts offered on the card, in minutes. */
@@ -39,6 +40,12 @@ window.__ModuleLoader__.load({
 
     /** How many daily rows the local log keeps. */
     const HISTORY_LIMIT = 180
+
+    /** How many special-drink events the local log keeps. */
+    const EVENT_LIMIT = 1000
+
+    /** Drinks logged beside plain water; order is the button order. */
+    const DRINK_KINDS = ['milktea', 'coffee', 'tea', 'other']
 
     const TEXT = {
       zh: {
@@ -61,9 +68,17 @@ window.__ModuleLoader__.load({
         logLocal: '仅存本机，不会上传',
         logEmpty: '还没有记录',
         logAvg7: '近 7 天平均',
-        logHit: '达标',
+        logHitDays: (hit, total) => `达标 ${hit}/${total} 天`,
         exportLog: '导出 JSON',
         toastExported: '已导出到下载目录',
+        drinkTitle: '饮品记录',
+        drinkHint: '奶茶、咖啡、茶单独记，不计入纯水目标',
+        drinkKinds: { milktea: '奶茶', coffee: '咖啡', tea: '茶', other: '其他' },
+        drinkToday: (text) => `今日 ${text}`,
+        drinkNone: '今天还没记饮品',
+        drinkLogged: (label) => `已记 1 次${label}`,
+        logShowAll: '展开全部',
+        logShowLess: '收起',
         toastExportFailed: '导出失败',
         panelTitle: '喝水提醒设置',
         close: '关闭',
@@ -116,9 +131,17 @@ window.__ModuleLoader__.load({
         logLocal: 'Local only, never uploaded',
         logEmpty: 'No entries yet',
         logAvg7: '7-day average',
-        logHit: 'goal met',
+        logHitDays: (hit, total) => `${hit}/${total} days met`,
         exportLog: 'Export JSON',
         toastExported: 'Saved to your downloads',
+        drinkTitle: 'Other drinks',
+        drinkHint: 'Milk tea, coffee and tea are logged apart from the water goal',
+        drinkKinds: { milktea: 'Milk tea', coffee: 'Coffee', tea: 'Tea', other: 'Other' },
+        drinkToday: (text) => `Today ${text}`,
+        drinkNone: 'No other drinks today',
+        drinkLogged: (label) => `Logged 1 ${label}`,
+        logShowAll: 'Show all',
+        logShowLess: 'Show less',
         toastExportFailed: 'Export failed',
         panelTitle: 'Water reminder',
         close: 'Close',
@@ -210,6 +233,12 @@ window.__ModuleLoader__.load({
               reminders: Math.max(0, Math.round(Number(item.reminders) || 0)),
             }))
             .slice(-HISTORY_LIMIT)
+          : [],
+        events: Array.isArray(merged.events)
+          ? merged.events
+            .filter((item) => item && typeof item.day === 'string' && DRINK_KINDS.includes(item.kind))
+            .map((item) => ({ day: item.day, at: Number(item.at) || 0, kind: item.kind }))
+            .slice(-EVENT_LIMIT)
           : [],
         enabled: merged.enabled !== false,
       }
@@ -848,6 +877,47 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Log one special drink; it stays in this browser only. */
+    function addDrink(kind) {
+      const now = Date.now()
+      const day = dayKeyOf(new Date(now))
+      const state = data.get()
+      const events = [...state.events, { day, at: now, kind }].slice(-EVENT_LIMIT)
+      data.set({ events })
+      notify(tr.drinkLogged(tr.drinkKinds[kind]))
+    }
+
+    function DrinkBlock(props) {
+      const state = props.state
+      const t = props.t
+      const counts = drinkCountsOf(state, dayKeyOf(new Date()))
+      const summary = DRINK_KINDS
+        .filter((kind) => counts[kind])
+        .map((kind) => `${t.drinkKinds[kind]} ${counts[kind]}`)
+        .join(' · ')
+      return h(
+        'div',
+        { style: { marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 } },
+          h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t.drinkTitle),
+          h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)', textAlign: 'right' } }, t.drinkHint),
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+          DRINK_KINDS.map((kind) =>
+            h('button', { key: kind, type: 'button', style: tinyButtonStyle(), onClick: () => addDrink(kind) }, t.drinkKinds[kind]),
+          ),
+        ),
+        h(
+          'div',
+          { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)', marginTop: 6 } },
+          summary ? t.drinkToday(summary) : t.drinkNone,
+        ),
+      )
+    }
     /**
      * Write the local log to a file the user picks up themselves.
      * The plugin never sends this anywhere: the only copy is localStorage, and this
@@ -874,10 +944,22 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Count the special drinks logged on one day, keyed by kind. */
+    function drinkCountsOf(state, day) {
+      const counts = {}
+      for (const event of state.events) {
+        if (event.day !== day) continue
+        counts[event.kind] = (counts[event.kind] || 0) + 1
+      }
+      return counts
+    }
+
     function LogBlock(props) {
       const state = props.state
       const t = props.t
-      const rows = state.history.slice(-5).reverse()
+      const [showAll, setShowAll] = useState(false)
+      const visible = showAll ? state.history : state.history.slice(-5)
+      const rows = visible.slice().reverse()
       const recent = state.history.slice(-7)
       const average = recent.length > 0 ? Math.round(recent.reduce((sum, item) => sum + item.ml, 0) / recent.length) : 0
       const hit = recent.filter((item) => item.target > 0 && item.ml >= item.target).length
@@ -894,6 +976,11 @@ window.__ModuleLoader__.load({
           ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, t.logEmpty)
           : rows.map((row) => {
             const pct = row.target > 0 ? Math.min(100, Math.round((row.ml / row.target) * 100)) : 0
+            const counts = drinkCountsOf(state, row.day)
+            const drinkText = DRINK_KINDS
+              .filter((kind) => counts[kind])
+              .map((kind) => t.drinkKinds[kind] + ' ' + counts[kind])
+              .join(' · ')
             return h(
               'div',
               { key: row.day, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' } },
@@ -912,13 +999,25 @@ window.__ModuleLoader__.load({
                   },
                 }),
               ),
-              h('span', { style: { fontSize: 11, fontVariantNumeric: 'tabular-nums', minWidth: 56, textAlign: 'right' } }, row.ml + ' ml'),
+              h(
+                'div',
+                { style: { minWidth: 56, textAlign: 'right' } },
+                h('div', { style: { fontSize: 11, fontVariantNumeric: 'tabular-nums' } }, row.ml + ' ml'),
+                drinkText
+                  ? h('div', { style: { fontSize: 9, color: 'var(--dsw-alias-label-secondary)' } }, drinkText)
+                  : null,
+              ),
             )
           }),
         h(
           'div',
-          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8 } },
-          h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)' } }, `${t.logAvg7} ${average} ml · ${t.logHit} ${hit}/${recent.length}`),
+          { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)', marginTop: 8 } },
+          `${t.logAvg7} ${average} ml · ${t.logHitDays(hit, recent.length)}`,
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 } },
+          h('button', { type: 'button', style: tinyButtonStyle(), onClick: () => setShowAll((value) => !value) }, showAll ? t.logShowLess : t.logShowAll),
           h('button', { type: 'button', style: tinyButtonStyle(), onClick: () => exportLog(state) }, t.exportLog),
         ),
       )
@@ -1039,6 +1138,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         h(LogBlock, { state, t }),
+        h(DrinkBlock, { state, t }),
         storageFailed
           ? h('div', { style: { marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, t.storageFailed)
           : null,
