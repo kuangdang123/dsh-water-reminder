@@ -6,11 +6,12 @@
   "license": "MIT",
   "description": "喝水提醒：右上角显示距离下一次喝水的进度环，到点弹出可自动收起的提醒卡片。",
   "keywords": ["water", "reminder", "health"],
+  "icon": "./icon.png",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
+    "./icon": "./icon.png",
     "./package.json": "./package.json"
   },
   "engines": {
@@ -26,7 +27,7 @@
     "locale/*.json",
     "docs",
     "tests",
-    "icon.svg"
+    "icon.png"
   ],
   "dsh": {
     "bundle": {
