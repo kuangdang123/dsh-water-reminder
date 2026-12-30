@@ -31,10 +31,14 @@ window.__ModuleLoader__.load({
       nextAt: 0,
       dndUntil: 0,
       reminders: 0,
+      history: [],
     }
 
     /** Focus-mode shortcuts offered on the card, in minutes. */
     const DND_CHOICES = [30, 60, 120]
+
+    /** How many daily rows the local log keeps. */
+    const HISTORY_LIMIT = 180
 
     const TEXT = {
       zh: {
@@ -53,6 +57,14 @@ window.__ModuleLoader__.load({
         intakeLabel: '今日饮水',
         intakeText: (ml, target) => `${ml} / ${target} ml`,
         intakeCups: (cups) => `${cups} 杯`,
+        logTitle: '饮水记录',
+        logLocal: '仅存本机，不会上传',
+        logEmpty: '还没有记录',
+        logAvg7: '近 7 天平均',
+        logHit: '达标',
+        exportLog: '导出 JSON',
+        toastExported: '已导出到下载目录',
+        toastExportFailed: '导出失败',
         panelTitle: '喝水提醒设置',
         close: '关闭',
         cancel: '取消',
@@ -100,6 +112,14 @@ window.__ModuleLoader__.load({
         intakeLabel: 'Today',
         intakeText: (ml, target) => `${ml} / ${target} ml`,
         intakeCups: (cups) => `${cups} cups`,
+        logTitle: 'Drinking log',
+        logLocal: 'Local only, never uploaded',
+        logEmpty: 'No entries yet',
+        logAvg7: '7-day average',
+        logHit: 'goal met',
+        exportLog: 'Export JSON',
+        toastExported: 'Saved to your downloads',
+        toastExportFailed: 'Export failed',
         panelTitle: 'Water reminder',
         close: 'Close',
         cancel: 'Cancel',
@@ -179,6 +199,18 @@ window.__ModuleLoader__.load({
         nextAt: Number(merged.nextAt) || 0,
         dndUntil: Number(merged.dndUntil) || 0,
         reminders: Math.max(0, Math.round(Number(merged.reminders) || 0)),
+        history: Array.isArray(merged.history)
+          ? merged.history
+            .filter((item) => item && typeof item.day === 'string')
+            .map((item) => ({
+              day: item.day,
+              cups: Math.max(0, Math.round(Number(item.cups) || 0)),
+              ml: Math.max(0, Math.round(Number(item.ml) || 0)),
+              target: Math.max(0, Math.round(Number(item.target) || 0)),
+              reminders: Math.max(0, Math.round(Number(item.reminders) || 0)),
+            }))
+            .slice(-HISTORY_LIMIT)
+          : [],
         enabled: merged.enabled !== false,
       }
       const now = Date.now()
@@ -382,6 +414,19 @@ window.__ModuleLoader__.load({
       if (popup && phase !== 'due') {
         popup = false
         dismissAt = 0
+      }
+      // Keep today's row in the local log current. Nothing here leaves the page:
+      // the log lives in localStorage and is only written to a file on export.
+      const day = dayKeyOf(new Date(now))
+      const stored = state.history.find((item) => item.day === day)
+      if (!stored || stored.cups !== state.cups || stored.ml !== state.drunkMl || stored.target !== state.dailyTargetMl) {
+        const history = [
+          ...state.history.filter((item) => item.day !== day),
+          { day, cups: state.cups, ml: state.drunkMl, target: state.dailyTargetMl, reminders: state.reminders },
+        ]
+          .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+          .slice(-HISTORY_LIMIT)
+        data.set({ history })
       }
       ui.set({ now, popup, dismissAt, notice });
     }
@@ -803,6 +848,81 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Write the local log to a file the user picks up themselves.
+     * The plugin never sends this anywhere: the only copy is localStorage, and this
+     * turns it into a download the browser saves on this machine.
+     */
+    function exportLog(state) {
+      try {
+        const payload = {
+          app: 'dsh-water-reminder',
+          exportedAt: new Date().toISOString(),
+          storage: 'local only; the plugin never uploads this',
+          days: state.history,
+        }
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `water-reminder-${dayKeyOf(new Date())}.json`
+        link.click()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+        notify(tr.toastExported)
+      } catch (error) {
+        notify(tr.toastExportFailed)
+      }
+    }
+
+    function LogBlock(props) {
+      const state = props.state
+      const t = props.t
+      const rows = state.history.slice(-5).reverse()
+      const recent = state.history.slice(-7)
+      const average = recent.length > 0 ? Math.round(recent.reduce((sum, item) => sum + item.ml, 0) / recent.length) : 0
+      const hit = recent.filter((item) => item.target > 0 && item.ml >= item.target).length
+      return h(
+        'div',
+        { style: { marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 } },
+          h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t.logTitle),
+          h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)' } }, t.logLocal),
+        ),
+        rows.length === 0
+          ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, t.logEmpty)
+          : rows.map((row) => {
+            const pct = row.target > 0 ? Math.min(100, Math.round((row.ml / row.target) * 100)) : 0
+            return h(
+              'div',
+              { key: row.day, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' } },
+              h('span', { style: { fontSize: 11, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary)', minWidth: 40 } }, row.day.slice(5)),
+              h(
+                'div',
+                { style: { flex: 1, height: 6, borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', overflow: 'hidden' } },
+                h('div', {
+                  style: {
+                    width: pct + '%',
+                    height: '100%',
+                    borderRadius: 999,
+                    background: pct >= 100
+                      ? 'linear-gradient(90deg, #5fd39a 0%, #2fae76 100%)'
+                      : 'linear-gradient(90deg, #7cc9ff 0%, #2f86e8 100%)',
+                  },
+                }),
+              ),
+              h('span', { style: { fontSize: 11, fontVariantNumeric: 'tabular-nums', minWidth: 56, textAlign: 'right' } }, row.ml + ' ml'),
+            )
+          }),
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8 } },
+          h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-secondary)' } }, `${t.logAvg7} ${average} ml · ${t.logHit} ${hit}/${recent.length}`),
+          h('button', { type: 'button', style: tinyButtonStyle(), onClick: () => exportLog(state) }, t.exportLog),
+        ),
+      )
+    }
     function SettingsPanel(props) {
       const { state, view } = useWater()
       const t = props.t
@@ -918,6 +1038,7 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        h(LogBlock, { state, t }),
         storageFailed
           ? h('div', { style: { marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, t.storageFailed)
           : null,
