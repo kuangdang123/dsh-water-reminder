@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "description": "喝水提醒：右上角显示距离下一次喝水的进度环，到点弹出可自动收起的提醒卡片。",
   "keywords": ["water", "reminder", "health"],
   "exports": {
