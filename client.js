@@ -76,6 +76,8 @@ window.__ModuleLoader__.load({
         toastReset: '今日记录已清零',
         toastOff: '已暂停提醒',
         toastOn: '已恢复提醒',
+        endDnd: '结束勿扰',
+        toastDndEnd: '已结束勿扰，按正常间隔继续',
         announce: '该喝水了。按「喝了」记一杯，按「不喝」顺延，或选择勿扰时长。',
         storageFailed: '设置未能保存',
       },
@@ -118,6 +120,8 @@ window.__ModuleLoader__.load({
         toastReset: 'Today has been cleared',
         toastOff: 'Reminders paused',
         toastOn: 'Reminders resumed',
+        endDnd: 'End focus',
+        toastDndEnd: 'Focus ended. Back to the normal interval.',
         announce: 'Time to drink water. Press Drank to log a cup, Not now to postpone, or pick a focus length.',
         storageFailed: 'Settings could not be saved',
       },
@@ -796,10 +800,11 @@ window.__ModuleLoader__.load({
             type: 'button',
             style: buttonStyle(true, { flex: '1 1 auto' }),
             onClick: () => {
-              data.set({ nextAt: Date.now() - 1 })
+              // Focus mode has to end here too, or "remind me now" could never fire.
+              data.set({ nextAt: Date.now() - 1, dndUntil: 0 })
               ui.set({ panel: false })
             },
-          }, t.now),
+          }, phase === 'dnd' ? t.endDnd : t.now),
           h('button', {
             type: 'button',
             style: buttonStyle(false, { flex: '0 0 auto' }),
@@ -811,7 +816,7 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
-          { style: { marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 } },
+          { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 } },
           h(
             'div',
             { style: { display: 'flex', gap: 6 } },
