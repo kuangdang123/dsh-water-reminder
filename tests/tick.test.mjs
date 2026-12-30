@@ -27,6 +27,7 @@ globalThis.window = {
 }
 globalThis.document = {
   createElement: () => ({ style: {}, remove() {} }),
+  head: { appendChild() {} },
   body: { appendChild() {} },
   title: 'test',
   addEventListener: () => {},

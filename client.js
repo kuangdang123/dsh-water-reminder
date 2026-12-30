@@ -857,6 +857,7 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'number',
             inputMode: 'numeric',
+            'data-water-number': '',
             min,
             max,
             step,
@@ -1065,6 +1066,7 @@ window.__ModuleLoader__.load({
               ref: amountRef,
               type: 'number',
               inputMode: 'numeric',
+              'data-water-number': '',
               min: 0,
               max: 2000,
               step: 50,
@@ -1421,6 +1423,19 @@ window.__ModuleLoader__.load({
         const tr0 = tr
         const PillView = () => h(WaterPill, { t: tr0 })
         const LayerView = () => h(Layer, { t: tr0 })
+        ctx.effect(() => {
+          // Hide the native number spinners; they overlap the value at this size.
+          const style = document.createElement('style')
+          style.textContent = [
+            '[data-water-number]::-webkit-inner-spin-button,',
+            '[data-water-number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}',
+            '[data-water-number]{-moz-appearance:textfield}',
+          ].join('')
+          const host = document.head || document.body
+          if (!host || typeof host.appendChild !== 'function') return undefined
+          host.appendChild(style)
+          return () => style.remove()
+        })
         ctx.effect(() => {
           const timer = window.setInterval(tick, 1000)
           tick()
