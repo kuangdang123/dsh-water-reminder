@@ -50,6 +50,9 @@ window.__ModuleLoader__.load({
         autoClose: (s) => `${s} 秒后自动收起`,
         today: (cups, ml, target) => `今日 ${cups} 杯 · ${ml} / ${target} ml`,
         todayShort: (cups, ml, target) => `今日 ${cups} 杯 · ${ml} / ${target} ml`,
+        intakeLabel: '今日饮水',
+        intakeText: (ml, target) => `${ml} / ${target} ml`,
+        intakeCups: (cups) => `${cups} 杯`,
         panelTitle: '喝水提醒设置',
         close: '关闭',
         cancel: '取消',
@@ -94,6 +97,9 @@ window.__ModuleLoader__.load({
         autoClose: (s) => `Closes in ${s}s`,
         today: (cups, ml, target) => `Today: ${cups} cups · ${ml} / ${target} ml`,
         todayShort: (cups, ml, target) => `Today ${cups} cups · ${ml} / ${target} ml`,
+        intakeLabel: 'Today',
+        intakeText: (ml, target) => `${ml} / ${target} ml`,
+        intakeCups: (cups) => `${cups} cups`,
         panelTitle: 'Water reminder',
         close: 'Close',
         cancel: 'Cancel',
@@ -741,6 +747,62 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function IntakeBar(props) {
+      const state = props.state
+      const t = props.t
+      const target = state.dailyTargetMl > 0 ? state.dailyTargetMl : 1
+      const ratio = state.drunkMl / target
+      const percent = Math.min(100, Math.round(ratio * 100))
+      const over = ratio >= 1
+      const fill = over
+        ? 'linear-gradient(90deg, #5fd39a 0%, #2fae76 100%)'
+        : 'linear-gradient(90deg, #7cc9ff 0%, #3f97ee 55%, #1f74d4 100%)'
+      return h(
+        'div',
+        { style: { margin: '2px 0 10px' } },
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 5 } },
+          h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t.intakeLabel + ' · ' + t.intakeCups(state.cups)),
+          h(
+            'span',
+            { style: { fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary)' } },
+            t.intakeText(state.drunkMl, state.dailyTargetMl),
+            h('span', { style: { marginLeft: 6, color: 'var(--dsw-alias-label-secondary)' } }, percent + '%'),
+          ),
+        ),
+        h(
+          'div',
+          {
+            role: 'progressbar',
+            'aria-label': t.intakeLabel,
+            'aria-valuemin': 0,
+            'aria-valuemax': state.dailyTargetMl,
+            'aria-valuenow': state.drunkMl,
+            'aria-valuetext': percent + '%',
+            style: {
+              position: 'relative',
+              height: 10,
+              borderRadius: 999,
+              background: 'var(--dsw-alias-bg-layer-2)',
+              boxShadow: 'inset 0 0 0 1px var(--dsw-alias-border-l1)',
+              overflow: 'hidden',
+            },
+          },
+          h('div', {
+            style: {
+              width: percent + '%',
+              height: '100%',
+              borderRadius: 999,
+              background: fill,
+              boxShadow: '0 0 8px rgba(63, 151, 238, 0.5)',
+              transition: 'width 320ms ease, background 200ms ease',
+            },
+          }),
+        ),
+      )
+    }
+
     function SettingsPanel(props) {
       const { state, view } = useWater()
       const t = props.t
@@ -788,6 +850,7 @@ window.__ModuleLoader__.load({
           { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 8 } },
           phase === 'due' ? t.dueNow : phase === 'dnd' ? t.paused(clockText(state.dndUntil)) : phase === 'off' ? t.off : t.nextAt(clockText(state.nextAt)),
         ),
+        h(IntakeBar, { state, t }),
         stepper(t.interval, state.intervalMin, t.units.min, stepInterval),
         stepper(t.cup, state.cupMl, t.units.ml, (d) => step('cupMl', d * 50, 50, 1000)),
         stepper(t.target, state.dailyTargetMl, t.units.ml, (d) => step('dailyTargetMl', d * 100, 500, 5000)),
@@ -854,7 +917,6 @@ window.__ModuleLoader__.load({
               confirmReset ? t.resetConfirm : t.resetToday,
             ),
           ),
-          h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, t.today(state.cups, state.drunkMl, state.dailyTargetMl)),
         ),
         storageFailed
           ? h('div', { style: { marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, t.storageFailed)
