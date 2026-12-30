@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Water reminder",
+    "description": "Shows a countdown ring for your next glass of water in the session header and pops a self-dismissing reminder card with drank, not now, and focus choices.",
+    "detail": "docs/DETAIL.md"
+  }
+}

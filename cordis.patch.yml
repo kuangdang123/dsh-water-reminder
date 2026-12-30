@@ -1,0 +1,3 @@
+- insert:
+    - id: water-reminder
+      name: '@local/dsh-water-reminder'
